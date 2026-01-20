@@ -1,0 +1,25 @@
+# NetFlow Agent Configuration
+netflow:
+  listen_host: "0.0.0.0"
+  listen_port: 2055
+  buffer_size: 65535
+
+clickhouse:
+  host: "localhost"
+  port: 8123
+  database: "netflow"
+  table: "flows"
+  username: "default"
+  password: ""
+  batch_size: 1000
+  flush_interval: 5  # seconds
+
+geoip:
+  # Download from MaxMind: https://dev.maxmind.com/geoip/geolite2-free-geolocation-data
+  city_db: "/usr/share/GeoIP/GeoLite2-City.mmdb"
+  asn_db: "/usr/share/GeoIP/GeoLite2-ASN.mmdb"
+  enabled: true
+
+logging:
+  level: "DEBUG"  # DEBUG, INFO, WARNING, ERROR
+  format: "%(asctime)s - %(name)s - %(levelname)s - %(message)s"

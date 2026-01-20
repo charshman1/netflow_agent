@@ -1,0 +1,23 @@
+[Unit]
+Description=NetFlow v9 Agent
+After=network.target clickhouse-server.service
+Wants=clickhouse-server.service
+
+[Service]
+Type=simple
+User=sladmin
+Group=sladmin
+WorkingDirectory=/home/netflow_agent
+Environment="PATH=/home/netflow_agent/venv/bin:/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin"
+ExecStart=/home/netflow_agent/venv/bin/python /home/netflow_agent/main.py
+Restart=always
+RestartSec=10
+StandardOutput=append:/home/netflow_agent/netflow-agent.log
+StandardError=append:/home/netflow_agent/netflow-agent.log
+
+# Restart policy
+StartLimitInterval=0
+StartLimitBurst=5
+
+[Install]
+WantedBy=multi-user.target

@@ -1,0 +1,86 @@
+=================================================================
+CISCO NETFLOW V9 TEMPLATE ISSUE - DIAGNOSIS & FIX
+=================================================================
+
+PROBLEM: Cisco ISR is sending DATA records (template IDs 256, 257) but
+NOT sending the TEMPLATE DEFINITIONS (flowset ID 0).
+
+ROOT CAUSE: Flexible NetFlow may not be sending templates properly even
+with "template data timeout" configured.
+
+=================================================================
+SOLUTION: Force Template Transmission
+=================================================================
+
+Option 1: Clear flow exporter statistics (forces immediate template send)
+---------
+Router# clear flow exporter LayerX-EXPORTER statistics
+
+This should immediately trigger template transmission. Monitor the agent
+log for "Received TEMPLATE flowset" message within seconds.
+
+
+Option 2: Ensure export-protocol is set correctly
+---------
+configure terminal
+flow exporter LayerX-EXPORTER
+ export-protocol netflow-v9
+ template data timeout 20
+end
+
+
+Option 3: Add explicit template refresh commands
+---------
+configure terminal
+flow exporter LayerX-EXPORTER
+ template data timeout 20
+ template timeout-rate 1
+ template refresh-rate 20
+end
+
+
+Option 4: Verify Flexible NetFlow vs Legacy NetFlow
+---------
+If using Flexible NetFlow, ensure you have:
+
+show flow exporter statistics
+
+If statistics show "Packets Sent" but "Templates Sent: 0", there's a bug.
+
+Try switching to legacy NetFlow temporarily to test:
+
+configure terminal
+no flow monitor LayerX-MONITOR
+no flow monitor BGP-monitor  
+no flow exporter LayerX-EXPORTER
+
+! Legacy NetFlow config
+ip flow-export version 9
+ip flow-export destination 10.128.88.202 2055  
+ip flow-export source Loopback0
+ip flow-export template refresh-rate 1
+ip flow-export template timeout-rate 1
+
+interface range GigabitEthernet0/0/0 - 7
+ ip flow ingress
+end
+
+
+=================================================================
+VERIFICATION COMMANDS
+=================================================================
+
+! Check if templates are being sent
+show flow exporter LayerX-EXPORTER statistics
+
+Look for:
+  Templates sent: X  (should be > 0)
+  
+! Check cache
+show flow monitor LayerX-MONITOR cache
+
+! Debug (use carefully - generates lots of output)
+debug flow exporter
+debug ip flow export
+
+=================================================================

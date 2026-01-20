@@ -1,0 +1,34 @@
+# Python
+__pycache__/
+*.py[cod]
+*$py.class
+*.so
+.Python
+env/
+venv/
+ENV/
+.venv
+
+# Superset related files (exclude from commits)
+*superset*
+*Superset*
+docker-compose-superset.yml
+setup_superset_db.py
+superset-guide.sh
+superset-init.sh
+superset-manual-setup.md
+
+# IDE
+.vscode/
+.idea/
+
+# Logs
+*.log
+
+# OS
+.DS_Store
+Thumbs.db
+
+# GeoIP databases
+*.mmdb
+GeoLite2-*.tar.gz

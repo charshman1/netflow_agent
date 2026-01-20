@@ -1,0 +1,74 @@
+# Cisco ISR 1000V NetFlow v9 Configuration
+# ==========================================
+
+# This configuration ensures templates are sent properly
+
+# 1. Configure flow exporter with template options
+flow exporter NETFLOW-EXPORT
+ destination <YOUR_COLLECTOR_IP>
+ source <YOUR_SOURCE_INTERFACE>
+ transport udp 2055
+ export-protocol netflow-v9
+
+ template data timeout 60
+ option interface-table timeout 60
+ option sampler-table timeout 60
+
+# 2. Configure flow monitor  
+flow monitor NETFLOW-MONITOR
+ exporter NETFLOW-EXPORT
+ cache timeout inactive 15
+ cache timeout active 60
+ record netflow ipv4 original-input
+
+# 3. Apply to interface(s)
+interface GigabitEthernet0/0/0
+ ip flow monitor NETFLOW-MONITOR input
+
+# OR for all interfaces:
+interface range GigabitEthernet0/0/0 - 7
+ ip flow monitor NETFLOW-MONITOR input
+
+# ==========================================
+# TROUBLESHOOTING COMMANDS
+# ==========================================
+
+# Verify configuration
+show flow exporter
+show flow exporter NETFLOW-EXPORT statistics
+show flow monitor
+show flow monitor NETFLOW-MONITOR cache
+
+# Check if flows are being collected
+show flow monitor NETFLOW-MONITOR cache format table
+
+# Force template resend (if needed)
+clear flow exporter NETFLOW-EXPORT statistics
+
+# Debug NetFlow (use carefully)
+debug flow exporter
+debug flow record
+
+# ==========================================
+# KEY SETTINGS FOR TEMPLATE ISSUES:
+# ==========================================
+
+# The critical settings to ensure templates are sent:
+# 1. "template data timeout 60" - Resends templates every 60 seconds
+# 2. "option interface-table timeout 60" - Sends option templates
+# 3. "cache timeout inactive 15" - Exports flows after 15s of inactivity
+# 4. "cache timeout active 60" - Exports long-lived flows every 60s
+
+# ==========================================
+# ALTERNATIVE: LEGACY NETFLOW CONFIGURATION
+# ==========================================
+
+# If the above doesn't work, try legacy commands:
+ip flow-export version 9
+ip flow-export destination <YOUR_COLLECTOR_IP> 2055
+ip flow-export source <YOUR_SOURCE_INTERFACE>
+ip flow-export template refresh-rate 1
+ip flow-export template timeout-rate 1
+
+interface GigabitEthernet0/0/0
+ ip flow ingress

@@ -522,12 +522,37 @@ FROM netflow.flows;
 ├── netflow_parser.py          # NetFlow v9 packet parser
 ├── clickhouse_handler.py      # ClickHouse database interface
 ├── geo_asn.py                 # GeoIP/ASN enrichment module
+├── kafka_handler.py           # Kafka integration (optional)
 ├── config.yaml                # Configuration file
 ├── requirements.txt           # Python dependencies
 ├── start.sh                   # Convenience start script
 ├── status.sh                  # Status monitoring script
 ├── README.md                  # This file
-└── venv/                      # Python virtual environment
+├── venv/                      # Python virtual environment
+│
+├── scripts/                   # Utility and setup scripts
+│   ├── superset_setup/        # Superset database connection scripts
+│   ├── chart_fixes/           # Chart configuration fixes
+│   └── dashboard_creation/    # Dashboard automation scripts
+│
+├── docs/                      # Documentation
+│   ├── guides/                # Setup and integration guides
+│   └── config_examples/       # Configuration file examples
+│
+├── docker/                    # Docker configurations
+│   ├── docker-compose-superset.yml
+│   ├── Dockerfile.superset
+│   └── superset-init.sh
+│
+├── test/                      # Test and debugging scripts
+│   ├── test_parser.py
+│   ├── test_kafka_consumer.py
+│   └── show_templates.py
+│
+└── config/                    # Additional configuration files
+    ├── config.yaml.backup
+    ├── netflow-agent.service
+    └── setup_geoip.sh
 ```
 
 ## Performance
@@ -556,7 +581,279 @@ For issues or questions:
 3. Check ClickHouse logs: `docker logs clickhouse-server`
 4. Verify NetFlow exporter configuration
 
+## Cisco Telemetry Integration
+
+This agent also includes integration with Cisco telemetry data from Telegraf, providing real-time network device monitoring alongside NetFlow analytics.
+
+### Architecture
+
+```
+Cisco NXOS → gNMI → Telegraf → ClickHouse → Apache Superset
+(172.16.17.130)              (HTTP Stream)    (Visualization)
+```
+
+### Configuration Files
+
+**Telegraf ClickHouse Output**: `/home/ciscootel/Cisco_OTEL_build/telemetry_collector/etc/telegraf/telegraf.d/clickhouse.conf`
+
+```toml
+[[outputs.http]]
+  url = "http://172.16.238.1:8123/?query=INSERT%20INTO%20telegraf.metrics%20FORMAT%20JSONAsString"
+  timeout = "10s"
+  method = "POST"
+  data_format = "json"
+  json_timestamp_units = "1s"
+```
+
+**ClickHouse Table**: `telegraf.metrics`
+
+```sql
+CREATE TABLE telegraf.metrics (
+    raw_json String
+)
+ENGINE = MergeTree()
+ORDER BY tuple()
+```
+
+### Available Metrics
+
+The following Cisco NXOS metrics are collected via gNMI:
+
+- **native_cpu_load** - CPU utilization per device
+- **native_mem_usage** - Memory usage statistics
+- **native_ingress_rate** - Interface inbound traffic rates
+- **native_egress_rate** - Interface outbound traffic rates
+- **native_bgp_established_peers** - BGP established peer count
+- **native_bgp_configured_peers** - BGP configured peer count
+
+### Apache Superset Dashboards
+
+Pre-configured dashboards are available for visualizing telemetry data:
+
+#### Setup Scripts
+
+```bash
+# Create standard telemetry charts
+cd /home/netflow_agent
+python3 create_telemetry_charts.py
+
+# Fix chart configurations (if needed)
+python3 fix_chart_configs.py
+
+# Refresh dataset metadata
+python3 refresh_datasets.py
+```
+
+#### Dashboard: Cisco Telemetry Dashboard
+
+**Access**: http://localhost:8088/superset/dashboard/1/  
+**Credentials**: admin/admin
+
+**Charts Included**:
+
+1. **CPU Usage Over Time** (Time Series Line Chart)
+   - Metric: AVG(cpu_used)
+   - Dimension: device
+   - Time Range: Last hour
+   - Updates: Real-time from streaming data
+
+2. **Memory Usage** (Time Series Bar Chart)
+   - Metric: AVG(mem_used)
+   - Dimension: device
+   - Time Range: Last hour
+   - Shows memory consumption trends
+
+3. **Interface Traffic Rates** (Time Series Line Chart)
+   - Metric: AVG(rate_bps)
+   - Dimensions: interface, direction (ingress/egress)
+   - Time Range: Last 30 minutes
+   - Displays bandwidth utilization per interface
+
+4. **BGP Established Peers** (Big Number)
+   - Metric: MAX(established_peers)
+   - Time Range: Last 5 minutes
+   - Shows current BGP peer status
+
+#### Dataset Queries
+
+All datasets use ClickHouse JSON extraction functions to parse the streaming data:
+
+**Example - CPU Metrics**:
+```sql
+SELECT 
+    toDateTime(JSONExtractUInt(metric, 'timestamp')) as time,
+    JSONExtractString(JSONExtractString(metric, 'tags'), 'source') as device,
+    JSONExtractFloat(JSONExtractString(metric, 'fields'), 'used') as cpu_used
+FROM (
+    SELECT arrayJoin(JSONExtractArrayRaw(raw_json, 'metrics')) as metric
+    FROM telegraf.metrics
+    WHERE raw_json != ''
+)
+WHERE JSONExtractString(metric, 'name') = 'native_cpu_load'
+ORDER BY time DESC
+```
+
+**Example - Interface Traffic**:
+```sql
+SELECT 
+    toDateTime(JSONExtractUInt(metric, 'timestamp')) as time,
+    JSONExtractString(JSONExtractString(metric, 'tags'), 'id') as interface,
+    JSONExtractFloat(JSONExtractString(metric, 'fields'), 'octetRate') as rate_bps,
+    JSONExtractString(metric, 'name') as direction
+FROM (
+    SELECT arrayJoin(JSONExtractArrayRaw(raw_json, 'metrics')) as metric
+    FROM telegraf.metrics
+    WHERE raw_json != ''
+)
+WHERE JSONExtractString(metric, 'name') IN ('native_ingress_rate', 'native_egress_rate')
+AND rate_bps > 0
+ORDER BY time DESC
+```
+
+### Creating Custom Charts
+
+1. **Access SQL Lab**:
+   - Go to http://localhost:8088/sqllab
+   - Select database: "ClickHouse Telegraf"
+   - Write custom queries using the examples above
+
+2. **Create Virtual Dataset**:
+   - Navigate to Data → Datasets → + Dataset
+   - Select "ClickHouse Telegraf" database
+   - Choose "Virtual" and paste your SQL query
+   - Save with descriptive name
+
+3. **Build Chart**:
+   - Go to Charts → + Chart
+   - Select your dataset
+   - Choose visualization type (line, bar, pie, table, etc.)
+   - Configure metrics and dimensions
+   - Add to dashboard
+
+### Verifying Streaming Data
+
+```bash
+# Check row count (should be increasing)
+docker exec clickhouse-server clickhouse-client -q \
+  "SELECT count() FROM telegraf.metrics"
+
+# View recent data
+docker exec clickhouse-server clickhouse-client -q \
+  "SELECT JSONExtractString(metric, 'name') as metric_name, 
+          toDateTime(JSONExtractUInt(metric, 'timestamp')) as time
+   FROM (SELECT arrayJoin(JSONExtractArrayRaw(raw_json, 'metrics')) as metric 
+         FROM telegraf.metrics WHERE raw_json != '' LIMIT 5)"
+
+# Check Telegraf writes
+docker logs telegraf --tail 20 | grep "Wrote batch"
+```
+
+### Troubleshooting Telemetry Integration
+
+**Charts Show No Data**:
+1. Verify data is streaming: `docker exec clickhouse-server clickhouse-client -q "SELECT count() FROM telegraf.metrics"`
+2. Check time range matches your data timeframe
+3. Test queries in SQL Lab before creating charts
+4. Ensure JSON field names match your telemetry schema
+
+**Connection Issues**:
+1. Check ClickHouse is running: `docker ps | grep clickhouse`
+2. Test HTTP interface: `curl http://localhost:8123/ping`
+3. Verify Superset database connection in Data → Databases
+
+**Dataset Errors**:
+1. Refresh dataset columns: Data → Datasets → Edit → Sync columns from source
+2. Re-run the dataset query in SQL Lab to verify it returns data
+3. Check for proper JSON extraction syntax
+
+### Performance Optimization
+
+**For High-Volume Telemetry Data**:
+
+1. **Create Materialized Views** (optional):
+```sql
+CREATE MATERIALIZED VIEW telegraf.cpu_metrics_mv
+ENGINE = MergeTree()
+ORDER BY (device, time)
+AS SELECT 
+    toDateTime(JSONExtractUInt(metric, 'timestamp')) as time,
+    JSONExtractString(JSONExtractString(metric, 'tags'), 'source') as device,
+    JSONExtractFloat(JSONExtractString(metric, 'fields'), 'used') as cpu_used
+FROM (
+    SELECT arrayJoin(JSONExtractArrayRaw(raw_json, 'metrics')) as metric
+    FROM telegraf.metrics
+    WHERE raw_json != ''
+)
+WHERE JSONExtractString(metric, 'name') = 'native_cpu_load';
+```
+
+2. **Add Data Retention**:
+```sql
+ALTER TABLE telegraf.metrics 
+MODIFY TTL toDateTime(JSONExtractUInt(arrayElement(JSONExtractArrayRaw(raw_json, 'metrics'), 1), 'timestamp')) + INTERVAL 30 DAY;
+```
+
+3. **Enable Superset Caching**:
+   - Go to Data → Databases → ClickHouse Telegraf → Edit
+   - Set "Cache Timeout" to 3600 seconds (1 hour)
+   - Enable "Asynchronous Query Execution"
+
+## Documentation Files
+
+Documentation has been organized in the `docs/` directory:
+
+### Setup Guides (`docs/guides/`)
+- **QUICK_START.md** - Quick reference for common tasks and access points
+- **CONFIGURATION.md** - Detailed configuration options
+- **SUPERSET_CLICKHOUSE_TELEGRAF.md** - Comprehensive Superset integration guide
+- **TELEMETRY_CHARTS_GUIDE.md** - Detailed chart creation and customization
+- **CHART_FIX_SUMMARY.md** - Troubleshooting guide for chart configuration issues
+- **KAFKA_INTEGRATION.md** - Kafka integration guide
+- **KAFKA_SETUP_SUMMARY.md** - Kafka setup summary
+- **KAFKA_VS_CLICKHOUSE.md** - Comparison and architecture decisions
+- **grafana-clickhouse-guide.md** - Grafana setup with ClickHouse
+- **superset-manual-setup.md** - Manual Superset setup instructions
+
+### Configuration Examples (`docs/config_examples/`)
+- **cisco_netflow_config.txt** - Cisco router NetFlow configuration
+- **CISCO_TEMPLATE_FIX.txt** - Cisco configuration fixes
+
+## Utility Scripts
+
+Utility scripts have been organized in the `scripts/` directory:
+
+### Superset Setup (`scripts/superset_setup/`)
+- **setup_clickhouse_telegraf_connection.py** - Connect Superset to ClickHouse
+- **setup_sqllab_queries.py** - Configure SQL Lab queries
+- **setup_superset_db.py** - Initialize Superset database
+
+### Chart Fixes (`scripts/chart_fixes/`)
+- **fix_chart_configs.py** - Fix chart metric configurations
+- **fix_telemetry_charts.py** - Fix telemetry chart queries
+- **refresh_datasets.py** - Refresh dataset metadata
+- **recreate_interface_chart.py** - Recreate interface traffic chart
+- **fix_chart_no_filter.py** - Configure charts without time filters
+
+### Dashboard Creation (`scripts/dashboard_creation/`)
+- **create_telemetry_charts.py** - Create standard telemetry charts
+- **create_netflow_dashboard.py** - Create NetFlow dashboards
+- **add_timeseries_query.py** - Add time series queries
+- **add_traffic_matrix.py** - Add traffic matrix visualization
+
+Run scripts from project root:
+```bash
+python3 scripts/superset_setup/setup_clickhouse_telegraf_connection.py
+python3 scripts/dashboard_creation/create_telemetry_charts.py
+```
+
 ## Version History
+
+- **v1.2** (2026-01-27)
+  - Added Cisco telemetry integration via Telegraf/ClickHouse streaming
+  - Apache Superset dashboard automation with 4 pre-built charts
+  - Real-time network device monitoring (CPU, memory, interfaces, BGP)
+  - JSON extraction queries for flexible metric parsing
+  - Chart configuration scripts and troubleshooting tools
 
 - **v1.1** (2026-01-20)
   - Added comprehensive IP validation to prevent corrupted flows

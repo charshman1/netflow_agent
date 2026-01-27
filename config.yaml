@@ -14,6 +14,14 @@ clickhouse:
   batch_size: 1000
   flush_interval: 5  # seconds
 
+kafka:
+  enabled: true
+  bootstrap_servers:
+    - "localhost:9092"
+  topic: "netflow"
+  batch_size: 1000
+  linger_ms: 100  # milliseconds to wait for batching
+
 geoip:
   # Download from MaxMind: https://dev.maxmind.com/geoip/geolite2-free-geolocation-data
   city_db: "/usr/share/GeoIP/GeoLite2-City.mmdb"

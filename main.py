@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """
 NetFlow v9 Agent
-Collects NetFlow v9 data, enriches with GeoIP/ASN, and stores in ClickHouse
+Collects NetFlow v9 data, enriches with GeoIP/ASN, and stores in ClickHouse and/or Kafka
 """
 
 import socket
@@ -15,6 +15,7 @@ from typing import Optional
 from netflow_parser import NetFlowV9Parser
 from geo_asn import GeoASNResolver
 from clickhouse_handler import ClickHouseHandler
+from kafka_handler import KafkaHandler
 
 
 class NetFlowAgent:
@@ -37,6 +38,7 @@ class NetFlowAgent:
         self.parser = NetFlowV9Parser()
         self.geo_resolver: Optional[GeoASNResolver] = None
         self.clickhouse: Optional[ClickHouseHandler] = None
+        self.kafka: Optional[KafkaHandler] = None
         self.socket: Optional[socket.socket] = None
         
         # Setup signal handlers
@@ -113,6 +115,25 @@ class NetFlowAgent:
             logging.error(f"Failed to initialize ClickHouse: {e}")
             sys.exit(1)
         
+        # Initialize Kafka handler (optional)
+        kafka_config = self.config.get('kafka', {})
+        if kafka_config.get('enabled', False):
+            print("Initializing Kafka...")  # Debug
+            try:
+                self.kafka = KafkaHandler(
+                    bootstrap_servers=kafka_config.get('bootstrap_servers', ['localhost:9092']),
+                    topic=kafka_config.get('topic', 'netflow'),
+                    batch_size=kafka_config.get('batch_size', 1000),
+                    linger_ms=kafka_config.get('linger_ms', 100)
+                )
+                print("Kafka handler created!")  # Debug
+                logging.info("Kafka output enabled")
+            except Exception as e:
+                logging.warning(f"Failed to initialize Kafka (continuing without it): {e}")
+                self.kafka = None
+        else:
+            logging.info("Kafka output disabled")
+        
         # Setup UDP socket
         print("Setting up UDP socket...")  # Debug
         nf_config = self.config.get('netflow', {})
@@ -154,7 +175,12 @@ class NetFlowAgent:
                                 flow = self.geo_resolver.enrich_flow(flow)
                             
                             # Add to ClickHouse
-                            self.clickhouse.add_flow(flow)
+                            if self.clickhouse:
+                                self.clickhouse.add_flow(flow)
+                            
+                            # Add to Kafka (if enabled)
+                            if self.kafka:
+                                self.kafka.add_flow(flow)
                         
                         if flows_received % 1000 == 0:
                             logging.info(f"Processed {flows_received} flows")
@@ -191,6 +217,10 @@ class NetFlowAgent:
         # Flush and close ClickHouse
         if self.clickhouse:
             self.clickhouse.close()
+        
+        # Flush and close Kafka
+        if self.kafka:
+            self.kafka.close()
         
         # Close GeoIP databases
         if self.geo_resolver:
